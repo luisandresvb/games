@@ -1,0 +1,15 @@
+{
+  "name": "color-commute",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Color Commute: a 3D bus-jam color puzzle. Builds to a single self-contained index.html.",
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tools/test-levels.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "three": "0.170.0"
+  }
+}

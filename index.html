@@ -278,6 +278,34 @@ footer {
     <div class="play-btn">PLAY</div>
   </a>
 
+  <!-- ── COLOR COMMUTE ────────────────────────────── -->
+  <a class="card" href="color-commute/index.html"
+     style="--accent:#ffc72c;--accent-dim:rgba(255,199,44,0.25);--accent-glow:rgba(255,199,44,0.35)">
+    <svg class="icon" viewBox="0 0 76 76" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <filter id="glow-b" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="2.5" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+      <!-- waiting passengers -->
+      <circle cx="14" cy="10" r="3.2" fill="#ff4757"/><circle cx="23" cy="10" r="3.2" fill="#ff4757"/>
+      <circle cx="32" cy="10" r="3.2" fill="#3d7bff"/><circle cx="41" cy="10" r="3.2" fill="#ffc72c"/>
+      <circle cx="50" cy="10" r="3.2" fill="#ff4757" opacity="0.5"/><circle cx="59" cy="10" r="3.2" fill="#2ed167" opacity="0.5"/>
+      <!-- jammed buses -->
+      <rect x="8" y="22" width="13" height="30" rx="4" fill="rgba(61,123,255,0.3)" stroke="#3d7bff" stroke-width="1.4"/>
+      <rect x="24" y="40" width="30" height="13" rx="4" fill="rgba(46,209,103,0.3)" stroke="#2ed167" stroke-width="1.4"/>
+      <rect x="56" y="24" width="13" height="38" rx="4" fill="rgba(255,199,44,0.3)" stroke="#ffc72c" stroke-width="1.4"/>
+      <!-- the bus driving out -->
+      <rect filter="url(#glow-b)" x="27" y="19" width="13" height="18" rx="4" fill="rgba(255,71,87,0.75)" stroke="#ff4757" stroke-width="1.8"/>
+      <path d="M30 24 L33.5 20.5 L37 24" stroke="#fff" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      <line x1="33.5" y1="17" x2="33.5" y2="14" stroke="#ff4757" stroke-width="1" stroke-dasharray="1.5 1.5" opacity="0.6"/>
+    </svg>
+    <div class="game-name">COLOR COMMUTE</div>
+    <div class="game-desc">3D bus jam puzzle<br>unjam · match · rush hour</div>
+    <div class="play-btn">PLAY</div>
+  </a>
+
 </div>
 
 <footer>Luis's arcade &nbsp;·&nbsp; 2025</footer>
