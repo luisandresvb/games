@@ -38,34 +38,35 @@ export class Game {
   get data() { return this.store.data; }
 
   // ------------------------------------------------------------------ level setup
-  load(n) {
+  // Load level n, optionally restoring a saved snapshot of it. Returns true when the snapshot was used.
+  load(n, snap = null) {
     this.tweens.clear();
     [this.confetti3d, this.puffs, this.sparks, this.shards].forEach((p) => p.clear());
     if (this.heli) { this.world.scene.remove(this.heli.root); this.heli = null; }
     this.n = n;
     this.level = generateLevel(n);
+    const lv = this.level;
+    const saved = snap && this.validSnapshot(snap, lv) ? snap : null;
     this.theme = themeFor(n);
     this.world.build(this.level, this.theme);
     this.L = this.world.L;
-    const lv = this.level;
-    this.occ = buildOcc(lv.vehicles, lv.obstacles, lv.cols, lv.rows);
     this.buses = lv.vehicles.map((v) => this.spawnBus(v));
     this.planters = lv.obstacles.map(([c, r]) => ({ c, r, model: this.world.addPlanter(c, r), wob: null }));
-    this.bays = this.L.bayX.map((x, i) => ({ i, x, locked: i >= lv.bays, bus: null, lock: null }));
+    this.bays = this.L.bayX.map((x, i) => ({ i, x, locked: saved ? !!saved.locked[i] : i >= lv.bays, bus: null, lock: null }));
     this.bays.forEach((b) => b.locked && this.makeLock(b));
-    this.queue = lv.queue.slice();
-    this.totalPax = this.queue.length;
+    this.queue = (saved ? saved.queue : lv.queue).slice();
+    this.totalPax = lv.queue.length;
     this.persons = [];
     this.runners = [];
-    this.boarded = 0;
-    this.crashes = 0;
-    this.coinsEarned = 0;
+    this.boarded = saved ? saved.boarded : 0;
+    this.crashes = saved ? saved.crashes : 0;
+    this.coinsEarned = saved ? saved.coinsEarned : 0;
     this.boardTimer = 0;
     this.lastBoard = -10;
     this.lastFull = -10;
     this.chain = 0;
     this.streak = 0;
-    this.rush = 0;
+    this.rush = saved ? Math.max(0, Math.min(95, saved.rush)) : 0;
     this.rushActive = false;
     this.rushTime = 0;
     this.stuckT = 0;
@@ -73,12 +74,146 @@ export class Game {
     this.idleT = 0;
     this.heliMode = false;
     this.endT = 0;
-    this.usedBoosters = 0;
+    this.usedBoosters = saved ? saved.usedBoosters : 0;
+    this.dirty = false;
+    this.saveT = 0;
+    this.resumed = !!saved;
+    if (saved) this.applySnapshot(saved);
+    this.occ = buildOcc(this.buses.filter((b) => b.state === 'lot').map((b) => b.v), lv.obstacles, lv.cols, lv.rows);
     this.fillPeople(true);
     this.world.resize();
     this.state = 'intro';
     this.introAnim();
+    // a fresh start (restart, retry, next level) replaces whatever was saved mid-level
+    if (!saved && this.data.inProgress) { this.data.inProgress = null; this.store.save(); }
     this.ui.onLevelLoaded(this);
+    return !!saved;
+  }
+
+  // ------------------------------------------------------------------ save & resume
+  // A compact description of the board that load() can rebuild. Moving pieces are settled:
+  // buses on their way to a bay are parked, passengers on their way to a bus are seated,
+  // and a bus that is full but hasn't driven off yet leaves right after the level resumes.
+  snapshot() {
+    const riding = new Map();
+    for (const r of this.runners) riding.set(r.bus, (riding.get(r.bus) || 0) + 1);
+    const docked = this.buses
+      .filter((b) => ['docked', 'full', 'toBay', 'heli'].includes(b.state))
+      .sort((a, b) => (a.state === 'toBay' || a.state === 'heli' ? 1e9 : a.arriveT) - (b.state === 'toBay' || b.state === 'heli' ? 1e9 : b.arriveT));
+    const buses = this.buses.map((b) => {
+      if (b.state === 'lot' || b.state === 'busy') return { s: 'lot', i: b.ice > 0 ? b.ice : 0, h: b.hidden ? 1 : 0 };
+      if (docked.includes(b)) return { s: 'dock', b: b.bay, f: b.reserved, a: docked.indexOf(b) };
+      return { s: 'gone' };
+    });
+    return {
+      v: 1,
+      n: this.n,
+      sig: this.signature(this.level),
+      t: Date.now(),
+      queue: this.queue.slice(),
+      buses,
+      locked: this.bays.map((b) => b.locked),
+      boarded: this.boarded + this.runners.length,
+      crashes: this.crashes,
+      coinsEarned: this.coinsEarned,
+      usedBoosters: this.usedBoosters,
+      rush: Math.round(this.rushActive ? 60 : this.rush),
+    };
+  }
+
+  signature(lv) {
+    let h = 5381;
+    const s = lv.vehicles.map((v) => `${v.len}${v.dir}${v.c},${v.r}${v.color}${v.seats}${v.ice}${v.mystery ? 1 : 0}`).join('|') + `#${lv.queue.length}`;
+    for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+    return h.toString(36);
+  }
+
+  // Only restore a snapshot that matches this level exactly and can still be finished.
+  validSnapshot(s, lv) {
+    try {
+      if (!s || s.v !== 1 || s.n !== lv.n || s.sig !== this.signature(lv)) return false;
+      if (!Array.isArray(s.queue) || !Array.isArray(s.buses) || !Array.isArray(s.locked)) return false;
+      const nb = lv.bays + lv.extraBays;
+      if (s.buses.length !== lv.vehicles.length || s.locked.length !== nb) return false;
+      const int = (x) => Number.isInteger(x) && x >= 0;
+      if (![s.boarded, s.crashes, s.coinsEarned, s.usedBoosters].every(int) || typeof s.rush !== 'number') return false;
+      if (s.boarded + s.queue.length !== lv.queue.length) return false;
+      if (s.locked.slice(0, lv.bays).some(Boolean)) return false;
+      // every waiting passenger needs a seat of their color, and every seat a passenger
+      const need = new Map();
+      for (const c of s.queue) { if (!int(c) || c >= lv.colors) return false; need.set(c, (need.get(c) || 0) + 1); }
+      const bays = new Set();
+      for (let i = 0; i < s.buses.length; i++) {
+        const o = s.buses[i], v = lv.vehicles[i];
+        if (!o || !['lot', 'dock', 'gone'].includes(o.s)) return false;
+        let free = 0;
+        if (o.s === 'lot') { if (!int(o.i)) return false; free = v.seats; }
+        if (o.s === 'dock') {
+          if (!int(o.b) || o.b >= nb || s.locked[o.b] || bays.has(o.b) || !int(o.f) || o.f > v.seats || !int(o.a)) return false;
+          bays.add(o.b);
+          free = v.seats - o.f;
+        }
+        if (free) need.set(v.color, (need.get(v.color) || 0) - free);
+      }
+      return [...need.values()].every((x) => x === 0);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  applySnapshot(s) {
+    const t0 = this.time - 1000;
+    this.buses.forEach((b, i) => {
+      const o = s.buses[i];
+      if (o.s === 'lot') {
+        if (b.ice !== o.i) { b.ice = o.i; if (b.ice > 0) setIceCount(b.model, b.ice); else this.removeIce(b); }
+        if (b.hidden && !o.h) this.unhide(b);
+        return;
+      }
+      b.ice = 0;
+      this.removeIce(b);
+      this.unhide(b);
+      if (o.s === 'gone') {
+        b.state = 'gone';
+        this.world.dynamic.remove(b.model.root);
+        return;
+      }
+      const bay = this.bays[o.b];
+      bay.bus = b;
+      b.bay = o.b;
+      b.state = 'docked';
+      b.x = bay.x; b.z = this.L.parkZ(b.len); b.angle = Math.PI;
+      b.filled = b.reserved = o.f;
+      b.arriveT = t0 + o.a;
+      for (let k = 0; k < o.f; k++) if (b.model.seatMeshes[k]) b.model.seatMeshes[k].visible = true;
+      b.model.root.position.set(b.x, 0, b.z);
+      b.model.root.rotation.y = b.angle;
+    });
+  }
+
+  // reveal a mystery bus without any fanfare (used when restoring)
+  unhide(b) {
+    if (!b.hidden) return;
+    b.hidden = false;
+    setBusColor(b.model, PALETTE[b.color]);
+    if (b.model.mystery) { b.model.rig.remove(b.model.mystery); b.model.mystery = null; }
+    b.model.parts.sockets.visible = true;
+  }
+
+  removeIce(b) {
+    if (!b.model.ice) return;
+    b.model.rig.remove(b.model.ice.mesh);
+    b.model.rig.remove(b.model.ice.sprite);
+    b.model.ice = null;
+  }
+
+  // Write the current board into the save (local right away, account copy shortly after).
+  saveProgress() {
+    this.dirty = false;
+    this.saveT = 0;
+    if (!this.level || !(this.state === 'play' || this.state === 'lost')) return;
+    this.data.inProgress = this.snapshot();
+    this.store.save();
   }
 
   busCenter(v) {
@@ -153,7 +288,7 @@ export class Game {
   }
 
   introAnim() {
-    const order = this.buses.slice().sort((a, b) => (a.v.r + a.v.c * 0.5) - (b.v.r + b.v.c * 0.5));
+    const order = this.buses.filter((b) => b.state !== 'gone').sort((a, b) => (a.v.r + a.v.c * 0.5) - (b.v.r + b.v.c * 0.5));
     order.forEach((b, i) => {
       b.y = 6;
       b.model.root.position.y = 6;
@@ -178,6 +313,8 @@ export class Game {
       done: () => {
         this.state = 'play';
         this.revealCheck(true);
+        // a bus that filled up just before the player left gets its send-off now
+        for (const b of this.buses) if (b.state === 'docked' && b.filled >= b.seats) this.busFull(b);
         this.ui.onPlayStart(this);
       },
     });
@@ -295,6 +432,7 @@ export class Game {
     this.persons.shift();
     this.queue.shift();
     target.reserved++;
+    this.dirty = true;
     const from = front.model.root.position;
     const door = this.L.doorPoint(target.bay);
     const path = smoothPath([{ x: from.x, z: from.z }, { x: from.x, z: this.L.exitZ + 0.2 }, door], 0.5);
@@ -313,6 +451,7 @@ export class Game {
       this.tweens.add(0.28, (k) => seat.scale.setScalar(Math.max(0.01, k)), { ease: ease.outBack });
     }
     bus.filled++;
+    this.dirty = true;
     bus.squash = Math.max(bus.squash, 0.35);
     this.boarded++;
     this.data.totalPax = (this.data.totalPax || 0) + 1;
@@ -398,6 +537,7 @@ export class Game {
   }
 
   dispatch(bus, bay) {
+    this.dirty = true;
     this.clearCells(bus);
     bus.state = 'toBay';
     bay.bus = bus;
@@ -445,6 +585,7 @@ export class Game {
   bump(bus, probe) {
     bus.state = 'busy';
     this.crashes++;
+    this.dirty = true;
     this.ui.setStars(this.starCount(), true);
     const [dx, dz] = DV[bus.dir];
     const dist = probe.dist + 0.17;
@@ -514,6 +655,7 @@ export class Game {
     const bay = this.bays[bus.bay];
     if (bay && bay.bus === bus) bay.bus = null;
     bus.state = 'leaving';
+    this.dirty = true;
     bus.path = this.routeAway(bus);
     bus.s = 0; bus.speed = 1;
     this.thawAll();
@@ -530,9 +672,7 @@ export class Game {
         this.shards.emit({ x: b.x, y: 0.8, z: b.z, count: 5, colors: [0xbdefff, 0xffffff], speed: 2, up: 3, life: 0.6, size: 0.06 });
       } else {
         this.sound.shatter();
-        b.model.rig.remove(b.model.ice.mesh);
-        b.model.rig.remove(b.model.ice.sprite);
-        b.model.ice = null;
+        this.removeIce(b);
         b.squash = 1;
         this.shards.emit({ x: b.x, y: 0.6, z: b.z, count: 30, colors: [0xbdefff, 0xffffff, 0x8fdcff], speed: 3.5, up: 4.5, life: 0.9, size: 0.1 });
         const sp = this.world.toScreen(new THREE.Vector3(b.x, 1, b.z));
@@ -572,6 +712,7 @@ export class Game {
     const next = front.concat(rest);
     if (next.every((c, i) => c === this.queue[i])) { this.ui.toast('The line is already in order!'); return false; }
     this.queue = next;
+    this.dirty = true;
     this.sound.whoosh();
     this.persons.forEach((p, i) => {
       if (p.color !== this.queue[i]) {
@@ -593,6 +734,7 @@ export class Game {
     const bay = this.bays.find((b) => b.locked);
     if (!bay) { this.ui.toast('All bays are already open!'); return false; }
     bay.locked = false;
+    this.dirty = true;
     const lock = bay.lock;
     bay.lock = null;
     this.sound.unlock2();
@@ -622,6 +764,7 @@ export class Game {
     this.clearCells(bus);
     if (bus.hidden) this.reveal(bus);
     bus.state = 'heli';
+    this.dirty = true;
     bay.bus = bus; bus.bay = bay.i;
     this.revealCheck();
     const heli = makeHeli();
@@ -679,6 +822,7 @@ export class Game {
 
   arrive(bus) {
     bus.state = 'docked';
+    this.dirty = true;
     bus.arriveT = this.time;
     bus.squash = Math.max(bus.squash, 0.7);
     bus.speed = 0;
@@ -783,6 +927,8 @@ export class Game {
       this.idleT += dt;
       this.checkEnd(dt);
       this.ui.update(this, dt);
+      this.saveT += dt;
+      if (this.dirty && this.saveT > 0.8 && this.state === 'play') this.saveProgress();
     }
   }
 
@@ -870,6 +1016,7 @@ export class Game {
   lose() {
     if (this.state !== 'play') return;
     this.state = 'lost';
+    this.saveProgress();
     this.sound.lose();
     this.haptic([60, 40, 90]);
     this.ui.onLose(this);

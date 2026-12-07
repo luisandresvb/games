@@ -67,13 +67,18 @@ export class UI {
 
   // ------------------------------------------------------------------ title
   showTitle() {
-    const d = this.data;
-    const theme = themeFor(d.level);
-    const di = Math.floor((d.level - 1) / 10);
-    $('#title-level').textContent = `Level ${d.level}`;
+    const g = this.game;
+    const n = g && g.n ? g.n : this.data.level;
+    const theme = themeFor(n);
+    const di = Math.floor((n - 1) / 10);
+    // a level left half-way gets a Continue button that shows how far along it was
+    const pct = g && g.resumed && g.totalPax ? Math.floor((g.boarded / g.totalPax) * 100) : 0;
+    $('#btn-play').innerHTML = g && g.resumed
+      ? `▶ CONTINUE<small id="title-level">Level ${n} · ${pct}% done</small>`
+      : `▶ PLAY<small id="title-level">Level ${n}</small>`;
     $('#title-district').textContent = theme.name;
-    $('#title-dist-fill').style.width = `${(((d.level - 1) % 10) / 10) * 100}%`;
-    $('#title-dist-label').textContent = `District ${di + 1} · ${(d.level - 1) % 10}/10`;
+    $('#title-dist-fill').style.width = `${(((n - 1) % 10) / 10) * 100}%`;
+    $('#title-dist-label').textContent = `District ${di + 1} · ${(n - 1) % 10}/10`;
     $('#title-buses').innerHTML = PALETTE_CSS.slice(0, 5).map((c, i) => `<span style="--d:${i * 0.15}s">${busIcon(c, 50)}</span>`).join('');
     $('#title').classList.add('show');
     this.titleVisible = true;
@@ -121,9 +126,9 @@ export class UI {
     $('#lvl-tag').style.display = game.level.hard ? '' : 'none';
     document.body.classList.toggle('night', !!game.theme.night);
     document.body.classList.toggle('hard', !!game.level.hard);
-    this.setProgress(0);
-    this.setStars(3);
-    this.setRush(0, false);
+    this.setProgress(game.boarded / game.totalPax);
+    this.setStars(game.starCount());
+    this.setRush(game.rush, false);
     this.rushEnd();
     this.renderBoosters();
     this.hideHint();
@@ -138,7 +143,8 @@ export class UI {
   levelBanner() {
     const g = this.game;
     const theme = g.theme;
-    const sub = g.level.hard ? '<div class="sub hard">🔥 HARD LEVEL 🔥</div>' : `<div class="sub">${theme.name}</div>`;
+    let sub = g.level.hard ? '<div class="sub hard">🔥 HARD LEVEL 🔥</div>' : `<div class="sub">${theme.name}</div>`;
+    if (g.resumed && g.boarded > 0) sub = `<div class="sub">Welcome back! ${Math.floor((g.boarded / g.totalPax) * 100)}% done</div>`;
     this.banner(`<div class="big">Level ${g.n}</div>${sub}`, 1500);
     if (g.level.hard) this.sound.denied();
   }
@@ -451,6 +457,7 @@ export class UI {
       ${row('music', 'Music', '🎵')}
       ${row('haptics', 'Vibration', '📳')}
       <div class="stats-line">🧍 ${this.data.totalPax || 0} passengers delivered · ⚡ ${this.data.rushes || 0} rush hours</div>
+      <div class="save-line">${this.store.cloud && this.store.cloud.active ? '☁️ Progress is saved to your account' : '💾 Progress saves automatically'}</div>
       <button class="btn green big" data-close>Resume</button>
       <div class="row2">
         <button class="btn orange" id="restart">↻ Restart</button>
@@ -462,7 +469,13 @@ export class UI {
       this.sound.setMusic(s.music);
       this.store.save();
     }));
-    $('#restart').addEventListener('click', () => { this.closeModal(); this.main.startLevel(this.game.n); });
+    $('#restart').addEventListener('click', (e) => {
+      // restarting throws away the saved progress on this level, so ask once more if there is any
+      const btn = e.currentTarget;
+      if (this.game.boarded > 0 && !btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Tap again'; return; }
+      this.closeModal();
+      this.main.startLevel(this.game.n);
+    });
     $('#reset').addEventListener('click', (e) => {
       if (e.target.dataset.armed) { this.closeModal(); this.main.resetProgress(); return; }
       e.target.dataset.armed = '1';
@@ -478,7 +491,8 @@ export class UI {
     const bonus = Math.round((10 + stars * 5 + Math.floor(game.n / 5) * 2) * (game.level.hard ? 2 : 1));
     const wasLevel = game.n;
     d.level = Math.max(d.level, game.n + 1);
-    this.store.save();
+    d.inProgress = null;
+    this.store.save(true);
     const nextTheme = themeFor(wasLevel + 1);
     const districtDone = wasLevel % 10 === 0;
     this.confetti.burst(PALETTE_CSS.concat(['#ffffff', '#ffe14a']));

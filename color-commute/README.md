@@ -21,6 +21,20 @@ Run out of bays with nobody to board and the level is lost.
 Every level is generated so that it is provably solvable with the starting bays
 (see `src/levelgen.js`), and levels are deterministic, so a retry is always the same puzzle.
 
+## Saving
+
+Players never start over. Besides the unlocked level, coins, boosters and stars, the game saves
+the level in progress (which buses have left, which are parked and how full, the line, ice, bumps)
+about once a second while playing, and immediately when the tab is hidden or closed. Opening the
+game again shows **Continue · Level N · X% done** and rebuilds that exact board (`Game.snapshot()` /
+`Game.load(n, snapshot)` in `src/game.js`). A snapshot is only restored if it matches the level and
+every waiting passenger still has a seat, so a bad save can never produce an unwinnable board.
+
+The save lives in `localStorage`. When the game runs as a published Claude artifact it is also
+mirrored to the player's private account document (`data/users/<id>/progress`, see `src/cloud.js`),
+so progress survives cleared browser data and follows the player to other devices. The two copies
+are merged so progress never goes backwards.
+
 ## Develop
 
 ```bash
